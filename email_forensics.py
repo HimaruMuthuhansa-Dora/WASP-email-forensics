@@ -182,13 +182,78 @@ class EmailForensics:
         self.detect_threats()
         self.calculate_trust_score()
 
+    def _auth_color(self, status):
+        colors = {'PASS': Fore.GREEN, 'FAIL': Fore.RED, 'SOFTFAIL': Fore.YELLOW}
+        return colors.get(status, Fore.WHITE) + status + Style.RESET_ALL
+
+    def _severity_color(self, severity):
+        colors = {'HIGH': Fore.RED, 'MEDIUM': Fore.YELLOW, 'LOW': Fore.CYAN}
+        return colors.get(severity, Fore.WHITE) + severity + Style.RESET_ALL
+
+    def display(self):
+        b = self.analysis.get('basic', {})
+        a = self.analysis.get('authentication', {})
+        r = self.analysis.get('routing', {})
+        urls = self.analysis.get('urls', [])
+        threats = self.analysis.get('threats', [])
+        warnings = self.analysis.get('warnings', [])
+        score = self.analysis.get('trust_score', 0)
+
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}  BASIC INFORMATION{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        for label, key in [('From', 'from'), ('To', 'to'), ('Subject', 'subject'),
+                            ('Date', 'date'), ('Reply-To', 'reply_to'),
+                            ('Return-Path', 'return_path'), ('X-Mailer', 'x_mailer')]:
+            val = b.get(key, 'Not found')
+            if val and val != 'Not found':
+                print(f"  {Fore.WHITE}{label:<14}{Style.RESET_ALL}: {val}")
+
+        print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}  AUTHENTICATION{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        print(f"  {'SPF':<14}: {self._auth_color(a.get('spf', 'NOT FOUND'))}")
+        print(f"  {'DKIM':<14}: {self._auth_color(a.get('dkim', 'NOT FOUND'))}")
+        print(f"  {'DMARC':<14}: {self._auth_color(a.get('dmarc', 'NOT FOUND'))}")
+
+        print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}  ROUTING  ({r.get('total_hops', 0)} hops){Style.RESET_ALL}")
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        for hop in r.get('hops', []):
+            ips = ', '.join(hop['ips']) if hop['ips'] else 'private/loopback'
+            ts = hop.get('timestamp', '') or ''
+            print(f"  Hop {hop['hop_number']:<3}: IPs={Fore.YELLOW}{ips}{Style.RESET_ALL}  ts={ts[:40]}")
+
+        if urls:
+            print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+            print(f"{Fore.CYAN}  URLS FOUND ({len(urls)}){Style.RESET_ALL}")
+            print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+            for u in urls:
+                print(f"  {Fore.YELLOW}{u}{Style.RESET_ALL}")
+
+        print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}  THREAT ASSESSMENT{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+        if threats:
+            for t in threats:
+                print(f"  {Fore.RED}[THREAT]{Style.RESET_ALL} {t['type']} — {self._severity_color(t['severity'])}")
+        if warnings:
+            for w in warnings:
+                print(f"  {Fore.YELLOW}[WARN]  {Style.RESET_ALL} {w['type']} — {self._severity_color(w['severity'])}")
+        if not threats and not warnings:
+            print(f"  {Fore.GREEN}No threats detected{Style.RESET_ALL}")
+
+        score_color = Fore.GREEN if score >= 70 else Fore.YELLOW if score >= 40 else Fore.RED
+        print(f"\n  Trust Score: {score_color}{score}/100{Style.RESET_ALL}")
+        print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}\n")
+
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument('-f', '--file')
-    p.add_argument('-o', '--output')
-    p.add_argument('-j', '--json')
-    p.add_argument('-v', '--verbose', action='store_true')
+    p = argparse.ArgumentParser(description='Email header forensics and analysis tool')
+    p.add_argument('-f', '--file', help='Path to file containing email headers')
+    p.add_argument('-o', '--output', help='Save analysis as JSON to this file')
+    p.add_argument('-j', '--json', help='Alias for --output')
+    p.add_argument('-v', '--verbose', action='store_true', help='Verbose output')
     a = p.parse_args()
 
     ef = EmailForensics(a.verbose)
@@ -198,20 +263,21 @@ def main():
         with open(a.file, encoding='utf-8') as f:
             headers = f.read()
     else:
+        print(f"{Fore.YELLOW}Paste email headers below, then press Ctrl+D (EOF):{Style.RESET_ALL}\n")
         headers = sys.stdin.read()
 
     if not headers.strip():
+        print(f"{Fore.RED}[!] No header data provided.{Style.RESET_ALL}")
         sys.exit(1)
 
     ef.analyze(headers)
+    ef.display()
 
-    if a.output:
-        with open(a.output, 'w', encoding='utf-8') as f:
-            f.write(json.dumps(ef.analysis, indent=2))
-
-    if a.json:
-        with open(a.json, 'w', encoding='utf-8') as f:
+    outfile = a.output or a.json
+    if outfile:
+        with open(outfile, 'w', encoding='utf-8') as f:
             json.dump(ef.analysis, f, indent=2)
+        print(f"{Fore.GREEN}[+] Analysis saved to {outfile}{Style.RESET_ALL}\n")
 
 
 if __name__ == '__main__':
