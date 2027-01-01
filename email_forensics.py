@@ -173,12 +173,50 @@ class EmailForensics:
             score -= 5
         self.analysis['trust_score'] = max(0, score)
 
+
+    def extract_m365_info(self):
+        tenant_id = self.get_header('X-MS-Exchange-CrossTenant-Id', '')
+        correlation_id = self.get_header('X-MS-Office365-Filtering-Correlation-Id', '')
+        msg_id = self.get_header('X-MS-Exchange-Organization-Network-Message-Id', '')
+        org = self.get_header('X-OriginatorOrg', '')
+        auth_as = self.get_header('X-MS-Exchange-CrossTenant-AuthAs', '')
+        auth_source = self.get_header('X-MS-Exchange-CrossTenant-AuthSource', '')
+        entity_header = self.get_header('X-MS-Exchange-CrossTenant-FromEntityHeader', '')
+        scl = self.get_header('X-MS-Exchange-Organization-SCL', '')
+        bcl = ''
+        antispam = self.get_header('X-Microsoft-Antispam', '')
+        if antispam:
+            import re as _re
+            m = _re.search(r'BCL:(\d+)', antispam)
+            bcl = m.group(1) if m else ''
+        ctry = ''
+        fwd = self.get_header('X-Forefront-Antispam-Report', '')
+        if fwd:
+            import re as _re
+            m = _re.search(r'CTRY:([^;]+)', fwd)
+            ctry = m.group(1).strip() if m else ''
+
+        self.analysis['m365'] = {
+            'is_m365': bool(tenant_id or correlation_id),
+            'tenant_id': tenant_id,
+            'correlation_id': correlation_id,
+            'network_message_id': msg_id,
+            'originator_org': org,
+            'auth_as': auth_as,
+            'auth_source': auth_source,
+            'from_entity_header': entity_header,
+            'scl': scl,
+            'bcl': bcl,
+            'sender_country': ctry,
+        }
+
     def analyze(self, headers):
         self.parse_headers(headers)
         self.extract_basic_info()
         self.analyze_authentication()
         self.extract_routing_info()
         self.extract_urls()
+        self.extract_m365_info()
         self.detect_threats()
         self.calculate_trust_score()
 
@@ -230,6 +268,28 @@ class EmailForensics:
             print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
             for u in urls:
                 print(f"  {Fore.YELLOW}{u}{Style.RESET_ALL}")
+
+        m365 = self.analysis.get('m365', {})
+        if m365.get('is_m365'):
+            print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+            print(f"{Fore.CYAN}  MICROSOFT 365 / EXCHANGE{Style.RESET_ALL}")
+            print(f"{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
+            fields = [
+                ('Tenant ID',     'tenant_id'),
+                ('Correlation ID','correlation_id'),
+                ('Network Msg ID','network_message_id'),
+                ('Originator Org','originator_org'),
+                ('Auth As',       'auth_as'),
+                ('Auth Source',   'auth_source'),
+                ('Entity Header', 'from_entity_header'),
+                ('Sender Country','sender_country'),
+                ('SCL',           'scl'),
+                ('BCL',           'bcl'),
+            ]
+            for label, key in fields:
+                val = m365.get(key, '').strip()
+                if val:
+                    print(f"  {Fore.WHITE}{label:<16}{Style.RESET_ALL}: {val}")
 
         print(f"\n{Fore.CYAN}{'─'*65}{Style.RESET_ALL}")
         print(f"{Fore.CYAN}  THREAT ASSESSMENT{Style.RESET_ALL}")
